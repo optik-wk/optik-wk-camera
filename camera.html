@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>OPTIK WK - Kamera Absensi</title>
+<style>
+:root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f8fafc;min-height:100vh;display:grid;place-items:center;padding:18px}
+main{width:min(680px,100%);background:#182437;border:1px solid #34445c;border-radius:20px;padding:22px;box-shadow:0 18px 55px #0006}
+h1{font-size:22px;margin:0 0 6px}
+.sub{color:#b8c5d8;font-size:14px;line-height:1.5}
+.status{margin:16px 0;padding:12px 14px;background:#0d1726;border-radius:12px;min-height:48px;line-height:1.45}
+video{display:block;width:100%;max-height:62vh;aspect-ratio:4/3;object-fit:cover;background:#05080e;border-radius:14px;transform:scaleX(-1)}
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+button,select{border:0;border-radius:11px;padding:13px 16px;font-size:15px;font-weight:700}
+button{background:#22a06b;color:white;cursor:pointer;flex:1}
+button.secondary{background:#34445c;color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+select{background:#0d1726;color:white;max-width:100%;flex:1}
+.small{font-size:12px;color:#a9b7ca;line-height:1.5;margin-top:14px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>OPTIK WK · Kamera Absensi</h1>
+  <div class="sub" id="employee">Menunggu sambungan dari aplikasi OPTIK WK...</div>
+  <div class="status" id="status" role="status">Halaman kamera siap. Buka halaman ini melalui tombol Scan Wajah di aplikasi POS.</div>
+  <video id="video" autoplay muted playsinline webkit-playsinline></video>
+  <div class="controls">
+    <button id="start" disabled>Mulai Kamera</button>
+    <button id="capture" class="hidden" disabled>Scan Wajah</button>
+    <button id="close" class="secondary">Tutup</button>
+  </div>
+  <div class="controls">
+    <select id="devices" class="hidden" aria-label="Pilih kamera"></select>
+  </div>
+  <div class="small">Kamera hanya digunakan sementara untuk mengambil descriptor wajah. Foto dan video tidak diunggah atau disimpan. Jangan tutup halaman ini sebelum proses scan selesai.</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script>
+(function(){
+  'use strict';
+  const MODEL_URL='https://raw.githubusercontent.com/justadudewhohacks/face-api.js/master/weights';
+  const $=id=>document.getElementById(id);
+  let parentOrigin='',nonce='',mode='',stream=null,initialized=false,modelsReady=false,busy=false;
+  function status(t){$('status').textContent=t;}
+  function stopCamera(){
+    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+    $('video').srcObject=null;
+    $('capture').disabled=true;
+  }
+  function send(type,data){
+    if(!window.opener||!parentOrigin||!nonce)return;
+    window.opener.postMessage(Object.assign({type:type,nonce:nonce},data||{}),parentOrigin);
+  }
+  function errorMessage(e){
+    const n=e&&e.name||'';
+    if(n==='NotAllowedError'||n==='PermissionDeniedError')return 'Izin kamera ditolak oleh browser atau sistem. Periksa izin kamera untuk halaman GitHub Pages ini, lalu muat ulang halaman.';
+    if(n==='NotFoundError'||n==='DevicesNotFoundError')return 'Kamera tidak ditemukan. Periksa kamera perangkat atau sambungkan webcam.';
+    if(n==='NotReadableError'||n==='TrackStartError')return 'Kamera sedang digunakan aplikasi lain atau tidak dapat dibuka. Tutup Zoom/Meet/aplikasi Kamera lalu coba lagi.';
+    if(n==='OverconstrainedError')return 'Kamera yang dipilih tidak tersedia. Pilih kamera lain.';
+    if(n==='SecurityError')return 'Browser memblokir kamera. Pastikan halaman dibuka melalui HTTPS.';
+    return (e&&e.message)||String(e)||'Kamera gagal dibuka.';
+  }
+  async function loadModels(){
+    if(modelsReady)return;
+    if(!window.faceapi)throw new Error('Pustaka pengenalan wajah gagal dimuat. Periksa koneksi internet dan muat ulang halaman.');
+    status('Memuat model pengenalan wajah...');
+    await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+    await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+    await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+    modelsReady=true;
+  }
+  async function startCamera(deviceId){
+    stopCamera();
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Browser ini tidak menyediakan akses kamera. Gunakan Safari/Chrome terbaru melalui HTTPS.');
+    status('Meminta akses kamera...');
+    const video=deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:'user'}};
+    stream=await navigator.mediaDevices.getUserMedia({video:video,audio:false});
+    $('video').srcObject=stream;
+    try{await $('video').play();}catch(e){status('Kamera aktif. Tekan Mulai Kamera sekali lagi jika gambar belum muncul.');throw e;}
+    const devices=await navigator.mediaDevices.enumerateDevices();
+    const cams=devices.filter(d=>d.kind==='videoinput');
+    if(cams.length>1){
+      $('devices').innerHTML=cams.map((d,i)=>'<option value="'+d.deviceId.replace(/"/g,'&quot;')+'">'+(d.label||('Kamera '+(i+1)))+'</option>').join('');
+      if(deviceId)$('devices').value=deviceId;
+      else if(stream.getVideoTracks()[0])$('devices').value=stream.getVideoTracks()[0].getSettings().deviceId||'';
+      $('devices').classList.remove('hidden');
+    }
+    await loadModels();
+    $('capture').disabled=false;
+    status('Kamera aktif. Posisikan wajah di tengah, pastikan pencahayaan cukup, lalu tekan Scan Wajah.');
+  }
+  async function capture(){
+    if(busy)return;busy=true;$('capture').disabled=true;
+    try{
+      if(!$('video').videoWidth)throw new Error('Gambar kamera belum siap. Tunggu sebentar lalu coba lagi.');
+      status('Memeriksa wajah...');
+      const result=await faceapi.detectSingleFace($('video'),new faceapi.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:.5})).withFaceLandmarks().withFaceDescriptor();
+      if(!result)throw new Error('Wajah tidak terdeteksi. Posisikan wajah lebih jelas dan coba lagi.');
+      const descriptor=Array.from(result.descriptor);
+      stopCamera();
+      status('Scan selesai. Mengirim hasil verifikasi ke aplikasi OPTIK WK...');
+      send('OPTIK_FACE_CAPTURED',{descriptor:descriptor});
+      $('capture').classList.add('hidden');
+    }catch(e){
+      status(errorMessage(e));$('capture').disabled=false;
+    }finally{busy=false;}
+  }
+  window.addEventListener('message',async function(event){
+    if(event.source!==window.opener||!event.data||event.data.type!=='OPTIK_FACE_INIT')return;
+    if(initialized)return;
+    initialized=true;parentOrigin=event.origin;nonce=event.data.nonce;mode=event.data.mode;
+    $('employee').textContent=(mode==='enroll'?'Pendaftaran wajah: ':'Verifikasi absensi: ')+(event.data.employeeName||'Karyawan');
+    $('start').disabled=false;
+    status('Terhubung dengan OPTIK WK. Tekan Mulai Kamera untuk mengaktifkan kamera perangkat.');
+  });
+  $('start').addEventListener('click',async function(){
+    $('start').disabled=true;
+    try{await startCamera($('devices').value||'');$('start').textContent='Kamera Aktif';$('capture').classList.remove('hidden');}
+    catch(e){status(errorMessage(e));$('start').disabled=false;}
+  });
+  $('capture').addEventListener('click',capture);
+  $('devices').addEventListener('change',async function(){
+    try{await startCamera(this.value);}
+    catch(e){status(errorMessage(e));$('start').disabled=false;}
+  });
+  $('close').addEventListener('click',function(){stopCamera();if(window.opener){send('OPTIK_FACE_CLOSED');}window.close();status('Kamera ditutup. Anda dapat kembali ke aplikasi OPTIK WK.');});
+  window.addEventListener('beforeunload',stopCamera);
+  if(!window.opener){status('Halaman ini harus dibuka melalui tombol Scan Wajah di aplikasi OPTIK WK POS.');}
+  else{window.opener.postMessage({type:'OPTIK_FACE_READY'},'*');}
+})();
+</script>
+</body>
+</html>
